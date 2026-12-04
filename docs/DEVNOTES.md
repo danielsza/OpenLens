@@ -205,6 +205,17 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   Select All item shadows same-key custom items — must replace(.pasteboard)
   and re-provide Cut/Copy/Paste as responder-chain sendAction forwards.
 
+- **2026-12-03** Album-scroll perf (per-thumb cost was: dir listing + 1–3
+  plist parses + DB query for edited photos + pixelSize probe): (1)
+  `derivedThumbnailURL` — thumb path derived from catalog fields
+  (Thumbnails/<datePath>/<versionUuid>/thumb_<masterStem>_1024.jpg, tiny dir
+  scan fallback, plist path as last resort); (2) `olAdjustmentsByVersion()`
+  preloaded into store.adjustmentsMap (phase-1 of openAsync) —
+  ImageCache.image takes caller-supplied adjustments (double-optional: nil =
+  query, .some(nil) = known none); (3) resolved display URLs memoized in
+  ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
+  Aperture's EXISTING thumbs/previews — never regenerated for display.
+
 ## Hard-won crash lesson (2026-07-24, v0.1.5 SIGSEGV in the wild)
 A shared `sqlite3*` connection used concurrently from the main thread (UI
 reads) and background image loaders (`ImageCache.fullImage → olAdjustments`)

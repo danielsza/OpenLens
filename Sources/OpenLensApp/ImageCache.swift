@@ -18,11 +18,16 @@ final class ImageCache {
         "\(id)@\(maxPixel)" as NSString
     }
 
+    /// Resolved display-file URLs (post fast-path + self-heal) so scrolling
+    /// back through a big album skips the filesystem hunt entirely.
+    private let urlCache = NSCache<NSString, NSURL>()
+
     /// Drops all cached renders — called after catalog mutations so edits,
     /// rotations, and regenerated thumbnails always show fresh.
     func removeAll() {
         cache.removeAllObjects()
         baseCache.removeAllObjects()
+        urlCache.removeAllObjects()
     }
 
     /// Decoded pre-adjustment viewer images (big; keep only a few) so live
@@ -47,32 +52,46 @@ final class ImageCache {
     /// Returns a decoded, downsampled image for a photo, caching the result.
     /// Photos with saved OpenLens adjustments render live from the master so
     /// thumbnails always reflect crops/edits (cached thumbnail files can lag).
-    func image(for photo: Photo, in library: ApertureLibrary, maxPixel: Int) async -> NSImage? {
+    /// `adjustments`: pass the store's preloaded value to avoid a per-photo
+    /// catalog query while scrolling (nil + hasAdjustments falls back to a query).
+    func image(for photo: Photo, in library: ApertureLibrary, maxPixel: Int,
+               adjustments: OLAdjustments?? = nil) async -> NSImage? {
         let rotation = photo.version.rotation
-        let params = photo.version.hasAdjustments ? library.olAdjustments(for: photo) : nil
+        let params: OLAdjustments?
+        if let supplied = adjustments {
+            params = supplied
+        } else {
+            params = photo.version.hasAdjustments ? library.olAdjustments(for: photo) : nil
+        }
         let k = key("\(photo.id)#\(rotation)#\(params?.cacheKey ?? "-")", maxPixel)
         if let hit = cache.object(forKey: k) { return hit }
         let isVideo = photo.master.isVideo
         let masterURL = library.masterFileURL(for: photo.master)
+        let urlKey = "url|\(photo.id)#\(rotation)#\(params?.cacheKey ?? "-")" as NSString
         var url: URL
-        if params != nil, !isVideo, FileManager.default.fileExists(atPath: masterURL.path) {
-            url = masterURL
+        if let memo = urlCache.object(forKey: urlKey) {
+            url = memo as URL
         } else {
-            url = library.displayImageURL(for: photo)
-        }
-        // Self-heal stale thumb files: an unedited, unrotated photo whose
-        // cached thumb aspect can't match the master is showing an outdated
-        // render (e.g. a copied crop) — use the master instead.
-        if params == nil, rotation == 0, !isVideo, url != masterURL,
-           let mw = photo.version.masterWidth, let mh = photo.version.masterHeight,
-           mw > 0, mh > 0,
-           let thumbSize = ImageLoader.pixelSize(at: url), thumbSize.height > 0 {
-            let expected = Double(mw) / Double(mh)
-            let actual = thumbSize.width / thumbSize.height
-            if abs(actual - expected) / expected > 0.12,
-               FileManager.default.fileExists(atPath: masterURL.path) {
+            if params != nil, !isVideo, FileManager.default.fileExists(atPath: masterURL.path) {
                 url = masterURL
+            } else {
+                url = library.displayImageURL(for: photo)
             }
+            // Self-heal stale thumb files: an unedited, unrotated photo whose
+            // cached thumb aspect can't match the master is showing an outdated
+            // render (e.g. a copied crop) — use the master instead.
+            if params == nil, rotation == 0, !isVideo, url != masterURL,
+               let mw = photo.version.masterWidth, let mh = photo.version.masterHeight,
+               mw > 0, mh > 0,
+               let thumbSize = ImageLoader.pixelSize(at: url), thumbSize.height > 0 {
+                let expected = Double(mw) / Double(mh)
+                let actual = thumbSize.width / thumbSize.height
+                if abs(actual - expected) / expected > 0.12,
+                   FileManager.default.fileExists(atPath: masterURL.path) {
+                    url = masterURL
+                }
+            }
+            urlCache.setObject(url as NSURL, forKey: urlKey)
         }
         // Aperture's cached thumbnails/previews are ALREADY rotated; only the
         // raw master needs the version's rotation applied.

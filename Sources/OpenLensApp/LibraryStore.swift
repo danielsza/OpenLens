@@ -542,6 +542,17 @@ final class LibraryStore: ObservableObject {
         var albumPhotos: [String: [Photo]] = [:]
         var trashed: [Photo] = []
         var keywordMap: [Int: [String]] = [:]
+        var adjustmentsMap: [String: OLAdjustments] = [:]
+    }
+
+    /// Preloaded OpenLens adjustments (versionUuid → params) so the browser
+    /// never runs a catalog query per thumbnail.
+    private var adjustmentsMap: [String: OLAdjustments] = [:]
+
+    /// The saved OpenLens adjustments for a photo, from the preloaded map.
+    func savedOLAdjustments(for photo: Photo) -> OLAdjustments? {
+        guard photo.version.hasAdjustments else { return nil }
+        return adjustmentsMap[photo.version.id]
     }
 
     private nonisolated static func loadCatalog(
@@ -563,6 +574,7 @@ final class LibraryStore: ObservableObject {
         c.trashed = (try? lib.trashedPhotos()) ?? []
         progress("\(c.photos.count) photos — keywords")
         c.keywordMap = (try? lib.keywordsByVersion()) ?? [:]
+        c.adjustmentsMap = lib.olAdjustmentsByVersion()
         return c
     }
 
@@ -577,6 +589,7 @@ final class LibraryStore: ObservableObject {
         albumPhotos = c.albumPhotos
         trashed = c.trashed
         keywordMap = c.keywordMap
+        adjustmentsMap = c.adjustmentsMap
         if keepSelection, let prev = previousSelection,
            c.photos.contains(where: { $0.id == prev }) || c.trashed.contains(where: { $0.id == prev }) {
             selectedPhotoID = prev
@@ -616,11 +629,13 @@ final class LibraryStore: ObservableObject {
                 let projects = try lib.projects()
                 let tree = (try? lib.projectNavigator()) ?? []
                 let photos = try lib.photos()
+                let adjustments = lib.olAdjustmentsByVersion()
                 await MainActor.run {
                     var core = LoadedCatalog()
                     core.projects = projects
                     core.projectTree = tree
                     core.photos = photos
+                    core.adjustmentsMap = adjustments
                     // Keep any albums/keywords from a previous open of the
                     // same library until the fresh ones stream in.
                     core.userAlbums = keepSelection ? self.userAlbums : []

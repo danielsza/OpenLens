@@ -73,7 +73,8 @@ struct PhotoThumbnail: View {
 
     private func load() async {
         guard let lib = store.library else { return }
-        image = await ImageCache.shared.image(for: photo, in: lib, maxPixel: Int(size * 2))
+        image = await ImageCache.shared.image(for: photo, in: lib, maxPixel: Int(size * 2),
+                                              adjustments: store.savedOLAdjustments(for: photo))
     }
 
     @ViewBuilder

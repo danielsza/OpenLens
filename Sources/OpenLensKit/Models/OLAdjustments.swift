@@ -68,6 +68,25 @@ public extension ApertureLibrary {
     /// The internal adjustment-row name OpenLens uses.
     static let olAdjustmentName = "OLAdjustmentsV1"
 
+    /// ALL OpenLens-native adjustments in one query (versionUuid → params).
+    /// Preload at open so browsing never queries per photo.
+    func olAdjustmentsByVersion() -> [String: OLAdjustments] {
+        guard tableExists("RKImageAdjustment") else { return [:] }
+        guard let rows = try? libraryDB.query("""
+            SELECT versionUuid, data FROM RKImageAdjustment
+            WHERE name = ? AND isEnabled = 1
+            """, [.text(Self.olAdjustmentName)]) else { return [:] }
+        var map: [String: OLAdjustments] = [:]
+        for row in rows {
+            if let uuid = row["versionUuid"]?.stringValue,
+               let data = row["data"]?.dataValue,
+               let params = OLAdjustments.decode(data) {
+                map[uuid] = params
+            }
+        }
+        return map
+    }
+
     /// OpenLens-native adjustments for a photo, if any.
     func olAdjustments(for photo: Photo) -> OLAdjustments? {
         guard tableExists("RKImageAdjustment") else { return nil }

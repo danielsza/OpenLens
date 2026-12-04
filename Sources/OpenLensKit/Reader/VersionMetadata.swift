@@ -97,7 +97,13 @@ public extension ApertureLibrary {
     }
 
     /// Absolute URL of the cached 1024px thumbnail for a photo, if present.
+    ///
+    /// Fast path: thumbs live at `Thumbnails/<master date path>/<version
+    /// uuid>/thumb_<master stem>_1024.jpg`, all derivable from catalog data —
+    /// no plist parsing. Falls back to the plist's recorded proxy paths for
+    /// layouts that don't match (referenced imports, odd libraries).
     func thumbnailURL(for photo: Photo) -> URL? {
+        if let derived = derivedThumbnailURL(for: photo) { return derived }
         guard let meta = metadata(for: photo) else { return nil }
         if let p = meta.thumbnailPath {
             let u = thumbnailsURL.appendingPathComponent(p)
@@ -114,6 +120,32 @@ public extension ApertureLibrary {
     /// original master file. Callers can decode this with ImageIO.
     func displayImageURL(for photo: Photo) -> URL {
         thumbnailURL(for: photo) ?? masterFileURL(for: photo.master)
+    }
+
+    /// Derives the thumb location from catalog fields alone (no plist I/O).
+    private func derivedThumbnailURL(for photo: Photo) -> URL? {
+        guard !photo.master.imagePath.hasPrefix("/") else { return nil }
+        let datePath = (photo.master.imagePath as NSString).deletingLastPathComponent
+        let dir = thumbnailsURL
+            .appendingPathComponent(datePath)
+            .appendingPathComponent(photo.version.id)
+        let stem = (photo.master.fileName as NSString).deletingPathExtension
+        let candidate = dir.appendingPathComponent("thumb_\(stem)_1024.jpg")
+        let fm = FileManager.default
+        if fm.fileExists(atPath: candidate.path) { return candidate }
+        // The per-version dir is tiny (2–5 files) — one cheap listing.
+        if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            if let big = items.first(where: { $0.lastPathComponent.contains("_1024") }) {
+                return big
+            }
+            if let any = items.first(where: {
+                $0.lastPathComponent.hasPrefix("thumb_")
+                    && !$0.lastPathComponent.contains("face")
+            }) {
+                return any
+            }
+        }
+        return nil
     }
 
     // MARK: - Parsing helpers
