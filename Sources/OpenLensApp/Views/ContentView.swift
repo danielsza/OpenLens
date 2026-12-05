@@ -325,39 +325,7 @@ struct ContentView: View {
             }
             .help("Sort direction")
 
-            if let person = store.personFilter {
-                Button {
-                    store.personFilter = nil
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "person.crop.circle.fill")
-                        Text(person.displayName)
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 9))
-                    }
-                    .font(.caption)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.25)))
-                }
-                .buttonStyle(.plain)
-                .help("Showing photos of \(person.displayName) — click to clear")
-            }
-
-            if store.geoFilter != nil {
-                Button {
-                    store.geoFilter = nil
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "mappin.circle.fill")
-                        Text("Map area")
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 9))
-                    }
-                    .font(.caption)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.25)))
-                }
-                .buttonStyle(.plain)
-                .help("Showing photos inside the map area — click to clear")
-            }
+            filterChips
 
             Spacer(minLength: 8)
             Text(statusText)
@@ -373,6 +341,40 @@ struct ContentView: View {
     private var windowTitle: String {
         guard let lib = store.library else { return "OpenLens" }
         return lib.url.deletingPathExtension().lastPathComponent
+    }
+
+    /// Active-filter chips (person / map area), kept out of filterBar so the
+    /// type-checker stays fast.
+    @ViewBuilder
+    private var filterChips: some View {
+        if let person = store.personFilter {
+            chip(icon: "person.crop.circle.fill", label: person.displayName,
+                 help: "Showing photos of \(person.displayName) — click to clear") {
+                store.personFilter = nil
+            }
+        }
+        if store.geoFilter != nil {
+            chip(icon: "mappin.circle.fill", label: "Map area",
+                 help: "Showing photos inside the map area — click to clear") {
+                store.geoFilter = nil
+            }
+        }
+    }
+
+    private func chip(icon: String, label: String, help: String,
+                      clear: @escaping () -> Void) -> some View {
+        Button(action: clear) {
+            HStack(spacing: 3) {
+                Image(systemName: icon)
+                Text(label)
+                Image(systemName: "xmark.circle.fill").font(.system(size: 9))
+            }
+            .font(.caption)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Capsule().fill(Color.accentColor.opacity(0.25)))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private var statusText: String {
