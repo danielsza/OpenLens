@@ -17,6 +17,7 @@ struct ContentView: View {
     var body: some View {
         mainView
             .background(eventHandlers)
+            .background(sheetEventHandlers)
             .background(photoEventHandlers)
             .background(smartAlbumHandler)
             .background(sheets)
@@ -123,6 +124,12 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .placesRequested)) { _ in
                 if store.library != nil { showPlaces = true }
             }
+    }
+
+    /// Second handler chain — split from eventHandlers to keep each modifier
+    /// chain short enough for the type-checker.
+    private var sheetEventHandlers: some View {
+        Color.clear
             .onReceive(NotificationCenter.default.publisher(for: .duplicatesRequested)) { _ in
                 if store.library != nil { showDuplicates = true }
             }
