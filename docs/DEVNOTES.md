@@ -216,6 +216,12 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-05** Size-slider dead zones (Daniel: "move it and nothing happens,
+  move it more and it moves"): filmstripThumbSize was clamp(0.7×slider, 64, 170)
+  while the slider runs 90–320 → the top ~25% of travel (243–320) and the
+  bottom edge changed nothing in split view. Now the FULL slider travel remaps
+  linearly onto 64–170. Strip container height follows filmstripThumbSize, so
+  it tracks too. Grid cells were never affected (fixed-size frames).
 - **2026-12-05** **Face clustering v2 — calibrated on REAL data** (Daniel: 7-photo
   album → "2 people out of 4"; pulled that library's `OpenLensFaces.db` over SSH
   and analyzed the 10 stored embeddings): Vision feature prints are UNIT vectors

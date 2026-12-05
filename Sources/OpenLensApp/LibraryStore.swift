@@ -49,9 +49,13 @@ final class LibraryStore: ObservableObject {
     @Published var viewMode: ViewMode = .split
     @Published var thumbnailSize: Double = 150
 
-    /// The filmstrip follows the size slider too (clamped to strip-sane sizes).
+    /// The filmstrip follows the size slider too, remapped so the slider's
+    /// FULL travel (90…320) spans the strip's sane sizes (64…170). The old
+    /// clamp(0.7×) left ~25% of the travel dead at each extreme — dragging
+    /// did nothing until the value crossed back into the clamp window.
     var filmstripThumbSize: CGFloat {
-        min(max(CGFloat(thumbnailSize) * 0.7, 64), 170)
+        let t = min(max((thumbnailSize - 90) / (320 - 90), 0), 1)
+        return CGFloat(64 + t * (170 - 64))
     }
 
     /// When the user clicks the big viewer image it becomes "focused": the
