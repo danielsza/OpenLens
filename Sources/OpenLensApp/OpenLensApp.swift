@@ -120,6 +120,10 @@ struct OpenLensApp: App {
                     NotificationCenter.default.post(name: .placesRequested, object: nil)
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
+                Button("People") {
+                    NotificationCenter.default.post(name: .peopleRequested, object: nil)
+                }
+                .keyboardShortcut("f", modifiers: [.command, .option])
                 Button("Find Duplicates") {
                     NotificationCenter.default.post(name: .duplicatesRequested, object: nil)
                 }
@@ -245,6 +249,7 @@ extension Notification.Name {
     static let slideshowRequested = Notification.Name("slideshowRequested")
     static let lightTableRequested = Notification.Name("lightTableRequested")
     static let placesRequested = Notification.Name("placesRequested")
+    static let peopleRequested = Notification.Name("peopleRequested")
     static let duplicatesRequested = Notification.Name("duplicatesRequested")
     static let compareRequested = Notification.Name("compareRequested")
     static let printRequested = Notification.Name("printRequested")

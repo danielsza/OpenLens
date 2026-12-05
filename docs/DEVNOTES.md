@@ -216,6 +216,15 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-05** **Face recognition (batch B)**: Kit `FaceScanner` (Vision:
+  VNDetectFaceRectangles → crop(+35% margin) → VNGenerateImageFeaturePrint;
+  embeddings = float vectors, Euclidean distance) + `FaceRecognitionStore`
+  (OWN SQLite `OpenLensFaces.db` in the package — Aperture files untouched;
+  greedy centroid clustering, threshold 0.85 — TUNE against real results).
+  Store: indexFaces(entireLibrary:) cancellable background scan w/ progress;
+  People view (⌥⌘F): person cards w/ face crops, Name…, Show Photos (person
+  chip filter); names merge into search + Info People row. Note: scan uses
+  displayImageURL (pre-rotated thumbs) so stored rects match that render.
 - **2026-12-05** Geo + face-name search (batch A): `faceNamesByMaster()` bulk
   map from Faces.db (RKFaceName × RKDetectedFace) preloaded into store —
   searchText now matches PERSON NAMES; People row in Info. GeoRegionFilter:

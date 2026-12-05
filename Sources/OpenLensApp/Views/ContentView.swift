@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var showPlaces = false
     @State private var showDuplicates = false
     @State private var showCompare = false
+    @State private var showPeople = false
 
     var body: some View {
         mainView
@@ -125,6 +126,9 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .duplicatesRequested)) { _ in
                 if store.library != nil { showDuplicates = true }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .peopleRequested)) { _ in
+                if store.library != nil { showPeople = true }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .compareRequested)) { _ in
                 if store.library != nil { showCompare = true }
             }
@@ -163,6 +167,7 @@ struct ContentView: View {
             .sheet(isPresented: $store.showLibraryChooser) {
                 LibraryChooserView(store: store, embedded: false)
             }
+            .sheet(isPresented: $showPeople) { PeopleView(store: store, isPresented: $showPeople) }
     }
 
     /// Prints ALL selected photos, one per page (aspect-fit).
@@ -319,6 +324,23 @@ struct ContentView: View {
                 Image(systemName: store.sortAscending ? "arrow.up" : "arrow.down")
             }
             .help("Sort direction")
+
+            if let person = store.personFilter {
+                Button {
+                    store.personFilter = nil
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "person.crop.circle.fill")
+                        Text(person.displayName)
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 9))
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.25)))
+                }
+                .buttonStyle(.plain)
+                .help("Showing photos of \(person.displayName) — click to clear")
+            }
 
             if store.geoFilter != nil {
                 Button {

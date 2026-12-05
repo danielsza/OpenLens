@@ -161,9 +161,120 @@ final class LibraryStore: ObservableObject {
     }
     @Published var geoFilter: GeoRegionFilter?
 
-    /// Aperture person names on a photo (for Info display and search).
+    /// Aperture person names on a photo (for Info display and search),
+    /// merged with names from OpenLens's own face recognition.
     func faceNames(for photo: Photo) -> [String] {
-        faceNameMap[photo.master.id] ?? []
+        var names = faceNameMap[photo.master.id] ?? []
+        for n in olFaceNamesByMaster[photo.master.id] ?? [] where !names.contains(n) {
+            names.append(n)
+        }
+        return names
+    }
+
+    // MARK: - People (OpenLens face recognition, Vision-based)
+
+    /// Bumped whenever the face index changes so People UI refreshes.
+    @Published var peopleRevision = 0
+    /// Names from OUR recognizer (master uuid → names), merged into search.
+    private var olFaceNamesByMaster: [String: [String]] = [:]
+
+    struct PersonFilter: Equatable {
+        var personId: Int
+        var displayName: String
+        var versionIds: Set<String>
+    }
+    /// Browser filter: only photos containing this recognized person.
+    @Published var personFilter: PersonFilter?
+
+    private var faceStoreCache: FaceRecognitionStore?
+
+    func faceRecognitionStore() -> FaceRecognitionStore? {
+        if let faceStoreCache { return faceStoreCache }
+        guard let lib = library else { return nil }
+        faceStoreCache = try? FaceRecognitionStore(libraryURL: lib.url)
+        return faceStoreCache
+    }
+
+    func refreshOLFaceNames() {
+        olFaceNamesByMaster = faceRecognitionStore()?.namesByMaster() ?? [:]
+    }
+
+    /// Scans photos for faces with Vision, building the person index.
+    /// Incremental: already-indexed versions are skipped. Cancellable.
+    func indexFaces(entireLibrary: Bool) {
+        guard let lib = library else { return }
+        let candidates = (entireLibrary ? photos : visiblePhotos)
+            .filter { !$0.master.isVideo }
+        guard let faceStore = faceRecognitionStore() else { return }
+        let pending = candidates.filter { !faceStore.isIndexed($0.version.id) }
+        guard !pending.isEmpty else {
+            errorMessage = "All \(candidates.count) photo(s) here are already scanned."
+            return
+        }
+        let total = pending.count
+        importProgress = "Scanning faces 1 of \(total)…"
+        progressFraction = 0
+        let libURL = lib.url
+        progressTask = Task.detached(priority: .utility) {
+            guard let indexStore = try? FaceRecognitionStore(libraryURL: libURL) else {
+                await MainActor.run {
+                    self.importProgress = nil; self.progressFraction = nil; self.progressTask = nil
+                    self.errorMessage = "Couldn't open the face index."
+                }
+                return
+            }
+            var done = 0
+            var facesFound = 0
+            for photo in pending {
+                if Task.isCancelled { break }
+                autoreleasepool {
+                    let url = lib.displayImageURL(for: photo)
+                    if let cg = ImageLoader.cgImage(at: url, maxPixelSize: 1024) {
+                        let scanned = FaceScanner.scan(cg)
+                        for (index, face) in scanned.enumerated() {
+                            _ = try? indexStore.addFace(
+                                versionUuid: photo.version.id,
+                                masterUuid: photo.master.id,
+                                faceIndex: index,
+                                rect: (Double(face.rect.origin.x), Double(face.rect.origin.y),
+                                       Double(face.rect.width), Double(face.rect.height)),
+                                embedding: face.embedding)
+                            facesFound += 1
+                        }
+                    }
+                    try? indexStore.markIndexed(photo.version.id)
+                }
+                done += 1
+                let d = done, f = facesFound
+                await MainActor.run {
+                    self.progressFraction = Double(d) / Double(total)
+                    if d < total {
+                        self.importProgress = "Scanning faces \(d + 1) of \(total) — \(f) found…"
+                    }
+                }
+            }
+            await MainActor.run {
+                self.importProgress = nil
+                self.progressFraction = nil
+                self.progressTask = nil
+                self.peopleRevision += 1
+                self.refreshOLFaceNames()
+            }
+        }
+    }
+
+    func renamePerson(_ id: Int, to name: String) {
+        try? faceRecognitionStore()?.setName(name.isEmpty ? nil : name, forPerson: id)
+        peopleRevision += 1
+        refreshOLFaceNames()
+    }
+
+    func filterToPerson(_ person: RecognizedPerson) {
+        guard let faceStore = faceRecognitionStore() else { return }
+        personFilter = PersonFilter(
+            personId: person.id,
+            displayName: person.name ?? "Unnamed person",
+            versionIds: faceStore.versionUuids(ofPerson: person.id))
     }
 
     /// OpenLens-native smart album: a named saved filter.
@@ -222,6 +333,9 @@ final class LibraryStore: ObservableObject {
             base = photos
         }
         var result = filter.apply(to: base)
+        if let person = personFilter {
+            result = result.filter { person.versionIds.contains($0.id) }
+        }
         if let geo = geoFilter {
             result = result.filter { photo in
                 guard let lat = photo.version.latitude,
@@ -618,6 +732,9 @@ final class LibraryStore: ObservableObject {
         keywordMap = c.keywordMap
         adjustmentsMap = c.adjustmentsMap
         if !c.faceNameMap.isEmpty || !keepSelection { faceNameMap = c.faceNameMap }
+        faceStoreCache = nil
+        if !keepSelection { personFilter = nil; geoFilter = nil }
+        refreshOLFaceNames()
         if keepSelection, let prev = previousSelection,
            c.photos.contains(where: { $0.id == prev }) || c.trashed.contains(where: { $0.id == prev }) {
             selectedPhotoID = prev
