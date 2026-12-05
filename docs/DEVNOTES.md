@@ -216,6 +216,14 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-05** Geo + face-name search (batch A): `faceNamesByMaster()` bulk
+  map from Faces.db (RKFaceName × RKDetectedFace) preloaded into store —
+  searchText now matches PERSON NAMES; People row in Info. GeoRegionFilter:
+  Places map "Show Photos in Map Area" filters browser to visible region;
+  clearable "Map area" chip in filter bar. Batch B (next): Vision-based face
+  clustering (VNDetectFaceRectangles + feature prints, own side DB, People
+  view, name clusters) — design in this entry's conversation.
+
 ## Hard-won crash lesson (2026-07-24, v0.1.5 SIGSEGV in the wild)
 A shared `sqlite3*` connection used concurrently from the main thread (UI
 reads) and background image loaders (`ImageCache.fullImage → olAdjustments`)

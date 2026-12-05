@@ -320,6 +320,23 @@ struct ContentView: View {
             }
             .help("Sort direction")
 
+            if store.geoFilter != nil {
+                Button {
+                    store.geoFilter = nil
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "mappin.circle.fill")
+                        Text("Map area")
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 9))
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.25)))
+                }
+                .buttonStyle(.plain)
+                .help("Showing photos inside the map area — click to clear")
+            }
+
             Spacer(minLength: 8)
             Text(statusText)
                 .foregroundStyle(Theme.textSecondary).font(.caption)

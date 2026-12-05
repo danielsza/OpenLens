@@ -33,6 +33,19 @@ struct PlacesMapView: View {
                 Text("\(pins.count) geotagged photo(s)")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Button("Show Photos in Map Area") {
+                    // "Search by location": filter the browser to the photos
+                    // inside the visible map region.
+                    let halfLat = region.span.latitudeDelta / 2
+                    let halfLon = region.span.longitudeDelta / 2
+                    store.geoFilter = LibraryStore.GeoRegionFilter(
+                        minLat: region.center.latitude - halfLat,
+                        maxLat: region.center.latitude + halfLat,
+                        minLon: region.center.longitude - halfLon,
+                        maxLon: region.center.longitude + halfLon)
+                    isPresented = false
+                }
+                .disabled(pins.isEmpty)
                 Button("Done") { isPresented = false }.keyboardShortcut(.cancelAction)
             }
             .padding(10)

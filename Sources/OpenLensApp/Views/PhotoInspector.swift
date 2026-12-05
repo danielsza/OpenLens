@@ -103,6 +103,8 @@ struct InfoInspector: View {
             if let lat = photo.version.latitude, let lon = photo.version.longitude {
                 row("Location", String(format: "%.4f, %.4f", lat, lon))
             }
+            let people = store.faceNames(for: photo)
+            if !people.isEmpty { row("People", people.joined(separator: ", ")) }
             if photo.version.hasAdjustments { row("Edited", "Yes") }
             if photo.master.isReference { row("Referenced", "Yes") }
             if let meta {

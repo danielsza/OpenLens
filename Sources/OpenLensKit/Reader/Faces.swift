@@ -15,6 +15,38 @@ public struct DetectedFace: Identifiable, Equatable {
 
 public extension ApertureLibrary {
 
+    /// All Aperture face names in one pass: master uuid → person names.
+    /// Powers name search without touching Faces.db per photo.
+    func faceNamesByMaster() -> [String: [String]] {
+        let dbPath = url.appendingPathComponent("Database/apdb/Faces.db").path
+        guard FileManager.default.fileExists(atPath: dbPath),
+              let db = try? SQLiteDatabase(path: dbPath, readOnly: true) else { return [:] }
+        var names: [Int: String] = [:]
+        if let rows = try? db.query("SELECT faceKey, name FROM RKFaceName") {
+            for row in rows {
+                if let k = row["faceKey"]?.intValue,
+                   let n = row["name"]?.stringValue, !n.isEmpty {
+                    names[k] = n
+                }
+            }
+        }
+        guard !names.isEmpty,
+              let rows = try? db.query("""
+                  SELECT masterUuid, faceKey FROM RKDetectedFace
+                  WHERE rejected = 0 AND "ignore" = 0 AND faceKey IS NOT NULL
+                  """) else { return [:] }
+        var map: [String: [String]] = [:]
+        for row in rows {
+            guard let master = row["masterUuid"]?.stringValue,
+                  let key = row["faceKey"]?.intValue,
+                  let name = names[key] else { continue }
+            if map[master]?.contains(name) != true {
+                map[master, default: []].append(name)
+            }
+        }
+        return map
+    }
+
     /// Detected faces for a photo (empty if the library has no Faces.db).
     /// Rejected/ignored detections are filtered out.
     func detectedFaces(for photo: Photo) -> [DetectedFace] {

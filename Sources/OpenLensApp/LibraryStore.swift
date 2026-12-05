@@ -145,10 +145,26 @@ final class LibraryStore: ObservableObject {
     @Published var filter = PhotoFilter()
     @Published var sort: PhotoSort = .date
     @Published var sortAscending = true
-    /// Filter-bar search: matches photo name OR assigned keywords.
+    /// Filter-bar search: matches photo name, keywords, OR Aperture face names.
     @Published var searchText = ""
     /// Preloaded keyword assignments (version modelId -> names) for fast search.
     private var keywordMap: [Int: [String]] = [:]
+    /// Preloaded Aperture face names (master uuid -> person names).
+    private var faceNameMap: [String: [String]] = [:]
+
+    /// Geographic bounds filter set from the Places map ("search by location").
+    struct GeoRegionFilter: Equatable {
+        var minLat: Double, maxLat: Double, minLon: Double, maxLon: Double
+        func contains(_ lat: Double, _ lon: Double) -> Bool {
+            lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon
+        }
+    }
+    @Published var geoFilter: GeoRegionFilter?
+
+    /// Aperture person names on a photo (for Info display and search).
+    func faceNames(for photo: Photo) -> [String] {
+        faceNameMap[photo.master.id] ?? []
+    }
 
     /// OpenLens-native smart album: a named saved filter.
     struct SmartAlbum: Identifiable, Codable, Hashable {
@@ -206,11 +222,20 @@ final class LibraryStore: ObservableObject {
             base = photos
         }
         var result = filter.apply(to: base)
+        if let geo = geoFilter {
+            result = result.filter { photo in
+                guard let lat = photo.version.latitude,
+                      let lon = photo.version.longitude else { return false }
+                return geo.contains(lat, lon)
+            }
+        }
         let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         if !q.isEmpty {
             result = result.filter { photo in
                 photo.version.name.lowercased().contains(q)
                     || (keywordMap[photo.version.modelId] ?? [])
+                        .contains { $0.lowercased().contains(q) }
+                    || (faceNameMap[photo.master.id] ?? [])
                         .contains { $0.lowercased().contains(q) }
             }
         }
@@ -543,6 +568,7 @@ final class LibraryStore: ObservableObject {
         var trashed: [Photo] = []
         var keywordMap: [Int: [String]] = [:]
         var adjustmentsMap: [String: OLAdjustments] = [:]
+        var faceNameMap: [String: [String]] = [:]
     }
 
     /// Preloaded OpenLens adjustments (versionUuid → params) so the browser
@@ -575,6 +601,7 @@ final class LibraryStore: ObservableObject {
         progress("\(c.photos.count) photos — keywords")
         c.keywordMap = (try? lib.keywordsByVersion()) ?? [:]
         c.adjustmentsMap = lib.olAdjustmentsByVersion()
+        c.faceNameMap = lib.faceNamesByMaster()
         return c
     }
 
@@ -590,6 +617,7 @@ final class LibraryStore: ObservableObject {
         trashed = c.trashed
         keywordMap = c.keywordMap
         adjustmentsMap = c.adjustmentsMap
+        if !c.faceNameMap.isEmpty || !keepSelection { faceNameMap = c.faceNameMap }
         if keepSelection, let prev = previousSelection,
            c.photos.contains(where: { $0.id == prev }) || c.trashed.contains(where: { $0.id == prev }) {
             selectedPhotoID = prev
@@ -655,11 +683,13 @@ final class LibraryStore: ObservableObject {
                 }()
                 let trashed = (try? lib.trashedPhotos()) ?? []
                 let keywords = (try? lib.keywordsByVersion()) ?? [:]
+                let faces = lib.faceNamesByMaster()
                 await MainActor.run {
                     self.userAlbums = albums
                     self.albumPhotos = map
                     self.trashed = trashed
                     self.setKeywordMap(keywords)
+                    self.faceNameMap = faces
                     self.importProgress = nil
                 }
             } catch {
