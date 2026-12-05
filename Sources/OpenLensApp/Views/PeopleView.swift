@@ -10,6 +10,8 @@ struct PeopleView: View {
 
     @State private var people: [RecognizedPerson] = []
     @State private var samples: [Int: NSImage] = [:]
+    /// Cached — reading it live from SQLite on every render stuttered during scans.
+    @State private var scannedCount = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +27,9 @@ struct PeopleView: View {
                     Button("Scan Entire Library (\(store.photos.count))") {
                         store.indexFaces(entireLibrary: true)
                     }
+                    Divider()
+                    Button("Rebuild Groups") { store.rebuildPeople() }
+                        .help("Regroups every scanned face from scratch. Use after merging or if groups look wrong.")
                 }
                 .fixedSize()
                 Button("Done") { isPresented = false }.keyboardShortcut(.cancelAction)
@@ -56,13 +61,17 @@ struct PeopleView: View {
             }
         }
         .frame(minWidth: 820, minHeight: 540)
-        .onAppear { reload() }
+        .onAppear {
+            reload()
+            // Groups built by an older threshold/algorithm? Rebuild quietly.
+            store.reclusterPeopleIfNeeded()
+        }
         .onChange(of: store.peopleRevision) { _, _ in reload() }
     }
 
     private var peopleSummary: String {
         let named = people.filter { $0.name != nil }.count
-        return "\(people.count) group(s), \(named) named · \(store.faceRecognitionStore()?.indexedCount ?? 0) photo(s) scanned"
+        return "\(people.count) group(s), \(named) named · \(scannedCount) photo(s) scanned"
     }
 
     @ViewBuilder
@@ -87,13 +96,30 @@ struct PeopleView: View {
                 .foregroundStyle(person.name == nil ? .secondary : .primary)
             Text("\(person.faceCount) face(s)").font(.caption2).foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button("Name…") { rename(person) }.controlSize(.small)
                 Button("Show Photos") {
                     store.filterToPerson(person)
                     isPresented = false
                 }
                 .controlSize(.small)
+                if people.count > 1 {
+                    Menu {
+                        Menu("Merge Into") {
+                            ForEach(people.filter { $0.id != person.id }) { other in
+                                Button(mergeLabel(other)) {
+                                    store.mergePersons(person.id, into: other.id)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .controlSize(.small)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Merge this group into another person")
+                }
             }
         }
         .padding(10)
@@ -116,8 +142,16 @@ struct PeopleView: View {
         }
     }
 
+    private func mergeLabel(_ person: RecognizedPerson) -> String {
+        person.name ?? "Unnamed (\(person.faceCount) face\(person.faceCount == 1 ? "" : "s"))"
+    }
+
     private func reload() {
-        people = store.faceRecognitionStore()?.persons(minFaces: 1) ?? []
+        let faceStore = store.faceRecognitionStore()
+        people = faceStore?.persons(minFaces: 1) ?? []
+        scannedCount = faceStore?.indexedCount ?? 0
+        // Person ids are reissued by recluster/merge; drop stale crops.
+        samples = [:]
     }
 
     /// Loads a cropped face thumbnail for the person's card.

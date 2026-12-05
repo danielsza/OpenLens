@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import OpenLensKit
 
 /// Observable wrapper around an open Aperture library, driving the UI.
@@ -201,19 +202,15 @@ final class LibraryStore: ObservableObject {
 
     /// Scans photos for faces with Vision, building the person index.
     /// Incremental: already-indexed versions are skipped. Cancellable.
+    /// EVERYTHING beyond snapshotting the photo list runs off the main
+    /// thread — the skip-filter alone beachballed when done per-photo on main.
     func indexFaces(entireLibrary: Bool) {
         guard let lib = library else { return }
         let candidates = (entireLibrary ? photos : visiblePhotos)
             .filter { !$0.master.isVideo }
-        guard let faceStore = faceRecognitionStore() else { return }
-        let pending = candidates.filter { !faceStore.isIndexed($0.version.id) }
-        guard !pending.isEmpty else {
-            errorMessage = "All \(candidates.count) photo(s) here are already scanned."
-            return
-        }
-        let total = pending.count
-        importProgress = "Scanning faces 1 of \(total)…"
-        progressFraction = 0
+        guard !candidates.isEmpty else { return }
+        importProgress = "Preparing face scan…"
+        progressFraction = nil
         let libURL = lib.url
         progressTask = Task.detached(priority: .utility) {
             guard let indexStore = try? FaceRecognitionStore(libraryURL: libURL) else {
@@ -222,6 +219,27 @@ final class LibraryStore: ObservableObject {
                     self.errorMessage = "Couldn't open the face index."
                 }
                 return
+            }
+            // Older algorithm's groups? Rebuild them from stored embeddings
+            // first so new faces cluster against clean people.
+            if indexStore.needsRecluster() {
+                await MainActor.run { self.importProgress = "Regrouping known faces…" }
+                _ = try? indexStore.recluster()
+            }
+            // Bulk skip-filter: one query, in-memory set.
+            let indexed = indexStore.indexedVersionSet()
+            let pending = candidates.filter { !indexed.contains($0.version.id) }
+            let total = pending.count
+            guard total > 0 else {
+                await MainActor.run {
+                    self.importProgress = nil; self.progressFraction = nil; self.progressTask = nil
+                    self.errorMessage = "All \(candidates.count) photo(s) here are already scanned."
+                }
+                return
+            }
+            await MainActor.run {
+                self.progressFraction = 0
+                self.importProgress = "Scanning faces 1 of \(total)…"
             }
             var done = 0
             var facesFound = 0
@@ -267,6 +285,47 @@ final class LibraryStore: ObservableObject {
         try? faceRecognitionStore()?.setName(name.isEmpty ? nil : name, forPerson: id)
         peopleRevision += 1
         refreshOLFaceNames()
+    }
+
+    /// User says two groups are the same person.
+    func mergePersons(_ source: Int, into target: Int) {
+        try? faceRecognitionStore()?.mergePersons(source, into: target)
+        peopleRevision += 1
+        refreshOLFaceNames()
+    }
+
+    /// Rebuilds all person groups from stored embeddings (current threshold
+    /// + cannot-link). Runs in the background with HUD progress.
+    func rebuildPeople() {
+        guard let lib = library, progressTask == nil else { return }
+        importProgress = "Regrouping faces…"
+        progressFraction = nil
+        let libURL = lib.url
+        progressTask = Task.detached(priority: .utility) {
+            let store = try? FaceRecognitionStore(libraryURL: libURL)
+            _ = try? store?.recluster { done, total in
+                Task { @MainActor in
+                    guard total > 0 else { return }
+                    self.progressFraction = Double(done) / Double(total)
+                    self.importProgress = "Regrouping faces \(done) of \(total)…"
+                }
+            }
+            await MainActor.run {
+                self.importProgress = nil
+                self.progressFraction = nil
+                self.progressTask = nil
+                self.faceStoreCache = nil
+                self.peopleRevision += 1
+                self.refreshOLFaceNames()
+            }
+        }
+    }
+
+    /// Quietly upgrades stale groupings when the People view opens.
+    func reclusterPeopleIfNeeded() {
+        guard progressTask == nil,
+              let store = faceRecognitionStore(), store.needsRecluster() else { return }
+        rebuildPeople()
     }
 
     func filterToPerson(_ person: RecognizedPerson) {
@@ -857,8 +916,15 @@ final class LibraryStore: ObservableObject {
     /// no window open (used directly by the File menu).
     func openLibraryPanel() {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
+        // .aplibrary is a package: declare it as the only choosable type so
+        // plain folders stay navigable. canChooseDirectories=true made every
+        // folder selectable-but-not-enterable, which blocked browsing.
+        panel.canChooseDirectories = false
         panel.canChooseFiles = true
+        panel.treatsFilePackagesAsDirectories = false
+        if let libraryType = UTType(filenameExtension: "aplibrary", conformingTo: .package) {
+            panel.allowedContentTypes = [libraryType]
+        }
         panel.allowsMultipleSelection = false
         panel.message = "Choose an Aperture library (.aplibrary)"
         if panel.runModal() == .OK, let url = panel.url {

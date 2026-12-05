@@ -216,6 +216,33 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-05** **Face clustering v2 — calibrated on REAL data** (Daniel: 7-photo
+  album → "2 people out of 4"; pulled that library's `OpenLensFaces.db` over SSH
+  and analyzed the 10 stored embeddings): Vision feature prints are UNIT vectors
+  (norm 1.0, 768 floats), so Euclidean lives in 0…2 — the old 0.85 threshold
+  merged nearly everything (2 mega-groups, and 3 of 4 two-face photos had BOTH
+  faces in one "person"). Measured: same person 0.22–0.58, different people
+  0.57+ (overlapping!). Fixes: (1) threshold → **0.60**; (2) **cannot-link** —
+  a face never joins a person already holding a face from the same versionUuid
+  (two faces in one photo = two people; also the free calibration signal);
+  (3) `recluster()` — rebuilds all groups from stored embeddings (greedy
+  centroid by face id, cannot-link, single transaction), carrying names to the
+  group with most of that person's old faces; `meta.clusterVersion` stamp
+  (`v2-t0.60-cannotlink`) auto-triggers it on next scan / People open, so old
+  DBs self-heal; (4) **Merge Into** menu per person card + Rebuild Groups menu
+  item; (5) PeopleView caches scanned-count in @State (live SQLite COUNT per
+  render stuttered). Verified: new algorithm simulated in python on Daniel's
+  real embeddings → exactly the eyeballed structure (couple split correctly,
+  0 same-photo violations, names carried). Splitting > wrong merges: splits are
+  one Merge click, bad merges poison centroids. Recluster is O(faces×persons)
+  distance checks — fine to ~100k faces; revisit with vDSP if ever slow.
+- **2026-12-05** Face scan off-main + open panel: the per-photo `isIndexed`
+  skip-filter ran on MAIN before the detached task (beachballed big albums) →
+  `indexedVersionSet()` bulk set, filtering inside the task. Library open
+  panel: `canChooseDirectories=true` made FOLDERS selectable-not-navigable →
+  `allowedContentTypes=[UTType(filenameExtension:"aplibrary", conformingTo:
+  .package)]` + canChooseDirectories=false (folders navigate, only libraries
+  choosable).
 - **2026-12-05** **Face recognition (batch B)**: Kit `FaceScanner` (Vision:
   VNDetectFaceRectangles → crop(+35% margin) → VNGenerateImageFeaturePrint;
   embeddings = float vectors, Euclidean distance) + `FaceRecognitionStore`
