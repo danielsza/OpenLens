@@ -26,14 +26,23 @@ public enum FaceScanner {
         for observation in observations {
             let box = observation.boundingBox   // normalized, bottom-left
             // Crop with margin so hair/chin context helps the feature print.
-            let margin = 0.35
-            let px = Int((box.origin.x - box.width * margin) * CGFloat(cg.width))
-            let py = Int((1 - box.origin.y - box.height * (1 + margin)) * CGFloat(cg.height))
-            let pw = Int(box.width * (1 + 2 * margin) * CGFloat(cg.width))
-            let ph = Int(box.height * (1 + 2 * margin) * CGFloat(cg.height))
-            let cropRect = CGRect(x: max(0, px), y: max(0, py),
-                                  width: min(cg.width - max(0, px), pw),
-                                  height: min(cg.height - max(0, py), ph))
+            let margin: Double = 0.35
+            let imageW = Double(cg.width)
+            let imageH = Double(cg.height)
+            let boxX = Double(box.origin.x)
+            let boxY = Double(box.origin.y)
+            let boxW = Double(box.width)
+            let boxH = Double(box.height)
+            let left: Double = (boxX - boxW * margin) * imageW
+            let topNorm: Double = 1.0 - boxY - boxH * (1.0 + margin)
+            let top: Double = topNorm * imageH
+            let cropW: Double = boxW * (1.0 + 2.0 * margin) * imageW
+            let cropH: Double = boxH * (1.0 + 2.0 * margin) * imageH
+            let originX = max(0.0, left)
+            let originY = max(0.0, top)
+            let boundedW = min(imageW - originX, cropW)
+            let boundedH = min(imageH - originY, cropH)
+            let cropRect = CGRect(x: originX, y: originY, width: boundedW, height: boundedH)
             guard cropRect.width > 16, cropRect.height > 16,
                   let crop = cg.cropping(to: cropRect) else { continue }
 
