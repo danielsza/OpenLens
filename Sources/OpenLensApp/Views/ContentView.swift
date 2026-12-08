@@ -153,6 +153,7 @@ struct ContentView: View {
 
     private var photoEventHandlers: some View {
         Color.clear
+            .onAppear { store.installKeyMonitorIfNeeded() }
             .onReceive(NotificationCenter.default.publisher(for: .duplicateVersionRequested)) { _ in duplicateSelected() }
             .onReceive(NotificationCenter.default.publisher(for: .rotateLeftRequested)) { _ in store.rotateSelection(clockwise: false) }
             .onReceive(NotificationCenter.default.publisher(for: .rotateRightRequested)) { _ in store.rotateSelection(clockwise: true) }

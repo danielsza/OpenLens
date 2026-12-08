@@ -119,16 +119,24 @@ struct PhotoThumbnail: View {
 struct GridBrowser: View {
     @ObservedObject var store: LibraryStore
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: store.thumbnailSize + 20), spacing: 14)],
-                      spacing: 14) {
-                ForEach(store.visiblePhotos) { photo in
-                    PhotoThumbnail(store: store, photo: photo, size: store.thumbnailSize)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: store.thumbnailSize + 20), spacing: 14)],
+                          spacing: 14) {
+                    ForEach(store.visiblePhotos) { photo in
+                        PhotoThumbnail(store: store, photo: photo, size: store.thumbnailSize)
+                            .id(photo.id)
+                    }
                 }
+                .padding(16)
             }
-            .padding(16)
+            .background(Theme.browserBackground)
+            // Keep the keyboard-moved selection in view (arrow navigation).
+            .onChange(of: store.selectedPhotoID) { _, id in
+                guard let id else { return }
+                proxy.scrollTo(id)
+            }
         }
-        .background(Theme.browserBackground)
     }
 }
 

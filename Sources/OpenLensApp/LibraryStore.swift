@@ -503,6 +503,56 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Arrow-key navigation: moves the primary selection to the neighbouring
+    /// photo in the visible order (⇧ extends the range, Aperture-style).
+    /// Routed through handleTap so edit state/zoom reset exactly like a click.
+    func selectAdjacent(forward: Bool, extend: Bool) {
+        let list = visiblePhotos
+        guard !list.isEmpty else { return }
+        guard let currentID = selectedPhotoID,
+              let idx = list.firstIndex(where: { $0.id == currentID }) else {
+            handleTap(forward ? list[0] : list[list.count - 1], command: false, shift: false)
+            return
+        }
+        let target = forward ? idx + 1 : idx - 1
+        guard list.indices.contains(target) else { return }
+        handleTap(list[target], command: false, shift: extend)
+    }
+
+    private var keyMonitor: Any?
+
+    /// ←/→ move the selection in every layout; ↑/↓ too in split/viewer (the
+    /// strip is horizontal; in grid they still scroll). ⇧ extends the range.
+    /// A local event monitor rather than menu key-equivalents so text fields,
+    /// sheets, popovers and other windows keep their own arrow handling.
+    func installKeyMonitorIfNeeded() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.library != nil,
+                      let window = event.window, window.isKeyWindow,
+                      !window.isSheet, window.attachedSheet == nil,
+                      window.level == .normal,
+                      !(window.firstResponder is NSTextView) else { return event }
+                guard event.modifierFlags
+                    .intersection([.command, .option, .control]).isEmpty else { return event }
+                let extend = event.modifierFlags.contains(.shift)
+                switch event.keyCode {
+                case 123:   // ←
+                    self.selectAdjacent(forward: false, extend: extend); return nil
+                case 124:   // →
+                    self.selectAdjacent(forward: true, extend: extend); return nil
+                case 126 where self.viewMode != .grid:   // ↑
+                    self.selectAdjacent(forward: false, extend: extend); return nil
+                case 125 where self.viewMode != .grid:   // ↓
+                    self.selectAdjacent(forward: true, extend: extend); return nil
+                default:
+                    return event
+                }
+            }
+        }
+    }
+
     /// The photos a batch action should affect (the multi-set, else the primary).
     private func selectionPhotos() -> [Photo] {
         let ids = selectedPhotoIDs.isEmpty

@@ -216,6 +216,19 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-07** Arrow-key navigation (Daniel: strip viewer had none — there
+  was NO arrow handling anywhere): ←/→ previous/next in all layouts, ↑/↓ too
+  in split/viewer (grid keeps them for scrolling), ⇧+arrow extends the range.
+  Implemented as an NSEvent LOCAL MONITOR installed once from
+  photoEventHandlers.onAppear — NOT menu key-equivalents, which would steal
+  arrows from text fields. Monitor guards: key window only, not a sheet
+  (window.isSheet), no attachedSheet, window.level == .normal (skips
+  popovers), firstResponder not NSTextView (field editors), no ⌘⌥⌃. Routed
+  through handleTap so zoom/edit-state reset matches a click; ⇧ reuses
+  handleTap's anchor-range logic. Monitor closure wraps body in
+  MainActor.assumeIsolated (events arrive on main; store is @MainActor).
+  GridBrowser got ScrollViewReader + .id(photo.id) + onChange(selectedPhotoID)
+  scrollTo so keyboard moves stay in view (Filmstrip already followed).
 - **2026-12-05** Size-slider dead zones (Daniel: "move it and nothing happens,
   move it more and it moves"): filmstripThumbSize was clamp(0.7×slider, 64, 170)
   while the slider runs 90–320 → the top ~25% of travel (243–320) and the
