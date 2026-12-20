@@ -326,7 +326,9 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Imports one tethered shot (temp download) into the current project,
-    /// removing the temp copy once it's in the library's Masters.
+    /// removing the temp copy once it's in the library's Masters. The
+    /// post-import reload is COALESCED: a burst of shots (or Download All)
+    /// must not trigger a full catalog reload per file.
     func importTetheredFile(_ url: URL) {
         guard let lib = library else { return }
         guard let projectUuid = selectedProjectID ?? projects.first?.id else {
@@ -337,11 +339,23 @@ final class LibraryStore: ObservableObject {
         do {
             _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: false)
             try? FileManager.default.removeItem(at: url)
-            reload()
-            selectProject(projectUuid)
+            scheduleTetherReload(projectUuid)
         } catch {
             errorMessage = "Tethered import failed: \(error)"
         }
+    }
+
+    private var tetherReloadWork: DispatchWorkItem?
+
+    private func scheduleTetherReload(_ projectUuid: String) {
+        tetherReloadWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.reload()
+            self.selectProject(projectUuid)
+        }
+        tetherReloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     /// Quietly upgrades stale groupings when the People view opens.

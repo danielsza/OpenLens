@@ -114,6 +114,11 @@ struct TetherView: View {
                     Button("Download All From Camera (\(tether.cameraFileCount))") {
                         tether.downloadAll()
                     }
+                    .disabled(tether.eosActive)
+                    .help(tether.eosActive
+                          ? "Unavailable during Canon remote control — new shots import "
+                            + "automatically; use a card reader for existing card contents."
+                          : "Imports every file currently on the camera.")
                     if tether.downloadsPending > 0 {
                         ProgressView().controlSize(.small)
                         Text("\(tether.downloadsPending) downloading…")
@@ -192,6 +197,16 @@ struct TetherView: View {
 
     private var statusLog: some View {
         VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Session log").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Copy Diagnostics") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(tether.diagnosticsText, forType: .string)
+                }
+                .controlSize(.mini)
+                .help("Copies the full session log — paste it to Claude when something misbehaves.")
+            }
             ForEach(Array(tether.statusLines.enumerated()), id: \.offset) { _, line in
                 Text(line).font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -200,6 +215,6 @@ struct TetherView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .frame(height: 110, alignment: .topLeading)
+        .frame(height: 130, alignment: .topLeading)
     }
 }

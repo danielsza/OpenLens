@@ -32,6 +32,16 @@ final class CameraTetherController: NSObject, ObservableObject,
     @Published var eosChoices: [UInt32: [UInt32]] = [:]
     private var eos: EOSPTPRemote?
 
+    /// Cached at session-ready. NEVER read camera.mediaFiles from a SwiftUI
+    /// render path: with the EOS panel re-rendering on every event tick, the
+    /// repeated ICC device access during transfers stalled the main thread
+    /// (Daniel's beachball).
+    @Published var cameraFileCount = 0
+
+    /// Full session log (the visible log keeps only the last lines).
+    private(set) var diagnostics: [String] = []
+    var diagnosticsText: String { diagnostics.joined(separator: "\n") }
+
     /// Owner imports the downloaded file into the library (and may delete it).
     var onDownloadedFile: ((URL) -> Void)?
 
@@ -80,8 +90,13 @@ final class CameraTetherController: NSObject, ObservableObject,
     private func setupEOSIfCanon(_ camera: ICCameraDevice) {
         let name = (camera.name ?? "").lowercased()
         guard name.contains("canon") || name.contains("eos") else { return }
-        let remote = EOSPTPRemote(camera: camera)
+        let remote = EOSPTPRemote(camera: camera, downloadDir: downloadDir)
         remote.onLog = { [weak self] line in self?.log(line) }
+        remote.onFileDownloaded = { [weak self] url in
+            guard let self else { return }
+            self.shotsImported += 1
+            self.onDownloadedFile?(url)
+        }
         remote.onPropsChanged = { [weak self] in
             guard let self, let eos = self.eos else { return }
             self.eosCurrent = eos.current
@@ -146,18 +161,22 @@ final class CameraTetherController: NSObject, ObservableObject,
     }
 
     /// Downloads EVERY image file currently on the camera (simple card
-    /// import — no picking UI yet).
+    /// import — no picking UI yet). Unavailable while Canon remote control
+    /// is active: remote mode switches the camera to EOS eventing and ICC's
+    /// file handles stop answering.
     func downloadAll() {
+        guard !eosActive else {
+            log("Card import is unavailable during Canon remote control — "
+                + "new shots import automatically. For the card's existing "
+                + "contents, use a card reader or Import Photos.")
+            return
+        }
         guard let cam = openCamera else { return }
         let files = (cam.mediaFiles ?? []).compactMap { $0 as? ICCameraFile }
         guard !files.isEmpty else { log("No files on the camera."); return }
         log("Downloading all \(files.count) file(s)…")
         onMain { self.downloadsPending += files.count }
         for file in files { download(file) }
-    }
-
-    var cameraFileCount: Int {
-        (openCamera?.mediaFiles ?? []).count
     }
 
     private func download(_ file: ICCameraFile) {
@@ -175,6 +194,8 @@ final class CameraTetherController: NSObject, ObservableObject,
         onMain {
             self.statusLines.append(line)
             if self.statusLines.count > 8 { self.statusLines.removeFirst() }
+            self.diagnostics.append(line)
+            if self.diagnostics.count > 800 { self.diagnostics.removeFirst(100) }
         }
     }
 
@@ -247,6 +268,7 @@ final class CameraTetherController: NSObject, ObservableObject,
             + (autoImport ? "import automatically." : "be listed here."))
         onMain {
             self.sessionReady = true
+            self.cameraFileCount = n
             self.setupEOSIfCanon(device)
         }
     }

@@ -216,6 +216,26 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-20** **Tether v3** (Daniel on v2: shutter WORKS; props/LV dead;
+  remote capture didn't import; Download All dead; beachball "after trying the
+  import"): (1) remote-mode captures are announced ONLY on the EOS event
+  stream — ICC never fires didAdd — so EOSPTPRemote now parses ObjectAddedEx
+  0xC181 (oid@8, OFC u16@0x10 [0x3001=folder→skip], size u32@0x1C,
+  cstring name@0x20) + ObjectAddedEx64 0xC1A7 (size u64@0x1C, name@0x24) and
+  downloads each object itself: EOS GetPartialObject 0x9107 (oid, offset,
+  1MB chunks) → TransferComplete 0x9117 → temp file → importTetheredFile.
+  One download at a time, queued. (2) BEACHBALL root cause (likely): the
+  Download All button LABEL read camera.mediaFiles in the SwiftUI render path;
+  EOS event ticks re-render the panel ~2×/s → repeated ICC device access
+  during transfers stalls main. Now cached @Published cameraFileCount set once
+  at ready. NEVER touch ICC device objects from render paths. (3) tether
+  imports coalesce reload()s (1.2s DispatchWorkItem debounce) — one reload per
+  burst, not per file. (4) Download All disabled while EOS remote active (ICC
+  handles stop answering in remote mode; card contents via card reader).
+  (5) Telemetry: success/refusal logged for every EOS command w/ hex response
+  codes, event-stream summaries (bytes, props/lists/newObjects counts, unknown
+  type codes), logOnce de-dup; full session log kept (800 lines) + "Copy
+  Diagnostics" button → Daniel pastes the log when something misbehaves.
 - **2026-12-20** **Canon EOS remote (tether v2)** — Daniel's v1 test: import
   worked, but no remote shutter/live view/settings. Root cause: Canon DSLRs
   don't implement STANDARD PTP InitiateCapture (ICC requestTakePicture is a

@@ -8,9 +8,10 @@ import ImageCaptureCore
 /// InitiateCapture, which Canon DSLRs don't implement — Canon uses vendor
 /// opcodes (the same protocol gphoto2 and Canon's EDSDK speak). This class
 /// drives those directly: remote mode, shutter release, ISO/aperture/shutter
-/// read+write (choices parsed from the camera's own EOS event stream, so the
-/// pickers offer exactly what the body/lens allows), and EVF live view
-/// (JPEG frames polled ~8 fps).
+/// read+write, EVF live view, and — crucially — its OWN download pipeline:
+/// in remote mode the camera announces new shots only on the EOS event
+/// stream (ICC never sees them), so we fetch each object ourselves with
+/// chunked EOS GetPartialObject + TransferComplete.
 ///
 /// All entry points must be called on the main thread; ICC callbacks are
 /// hopped back onto main before any state changes.
@@ -26,6 +27,8 @@ final class EOSPTPRemote: NSObject {
         static let remoteReleaseOff: UInt16 = 0x9129
         static let setPropValue: UInt16 = 0x9110
         static let getViewFinderData: UInt16 = 0x9153
+        static let getPartialObject: UInt16 = 0x9107
+        static let transferComplete: UInt16 = 0x9117
     }
 
     /// EOS property codes OpenLens exposes.
@@ -40,6 +43,8 @@ final class EOSPTPRemote: NSObject {
     private enum PTPEvent {
         static let propValueChanged: UInt32 = 0xC189
         static let availListChanged: UInt32 = 0xC18A
+        static let objectAddedEx: UInt32 = 0xC181
+        static let objectAddedEx64: UInt32 = 0xC1A7
     }
 
     private let okResponse: UInt16 = 0x2001
@@ -49,20 +54,38 @@ final class EOSPTPRemote: NSObject {
     /// Current values or allowed lists changed — read `current`/`choices`.
     var onPropsChanged: (() -> Void)?
     var onLiveViewFrame: ((NSImage) -> Void)?
+    /// A new shot was fetched off the camera into `downloadDir`.
+    var onFileDownloaded: ((URL) -> Void)?
 
     private(set) var current: [UInt32: UInt32] = [:]     // propCode → value
     private(set) var choices: [UInt32: [UInt32]] = [:]   // propCode → allowed values
     private(set) var active = false
     private(set) var liveViewOn = false
 
+    private let downloadDir: URL
     private var eventTimer: Timer?
     private var lvTimer: Timer?
     private var eventInFlight = false
     private var lvInFlight = false
     private var usedReleaseFallback = false
+    private var emptyPollsLogged = 0
+    private var parsesLogged = 0
+    private var loggedRCs = Set<String>()
 
-    init(camera: ICCameraDevice) {
+    // One object download at a time, chunked.
+    private struct Download {
+        let oid: UInt32
+        let size: UInt64
+        let name: String
+        var bytes: Data
+    }
+    private var downloadQueue: [Download] = []
+    private var activeDownload: Download?
+    private let chunkSize: UInt32 = 1 << 20   // 1 MB per GetPartialObject
+
+    init(camera: ICCameraDevice, downloadDir: URL) {
         self.camera = camera
+        self.downloadDir = downloadDir
         super.init()
     }
 
@@ -73,7 +96,7 @@ final class EOSPTPRemote: NSObject {
         active = true
         send(Op.setRemoteMode, params: [1])
         send(Op.setEventMode, params: [1])
-        eventTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+        eventTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.pollEvents()
         }
         onLog?("Canon remote control starting…")
@@ -167,21 +190,24 @@ final class EOSPTPRemote: NSObject {
 
     private func handle(opcode: UInt16, rc: UInt16, data: Data?, error: Error?) {
         if let error {
-            onLog?("PTP 0x\(String(opcode, radix: 16)) failed: \(error.localizedDescription)")
+            logOnce("PTP 0x\(hex16(opcode)) error: \(error.localizedDescription)")
             if opcode == Op.getEvent { eventInFlight = false }
             if opcode == Op.getViewFinderData { lvInFlight = false }
+            if opcode == Op.getPartialObject { failActiveDownload("transport error") }
             return
         }
         switch opcode {
-        case Op.setRemoteMode, Op.setEventMode:
-            if rc != okResponse {
-                onLog?(String(format: "Remote mode refused (0x%04X).", rc))
-            }
+        case Op.setRemoteMode:
+            onLog?(rc == okResponse ? "Remote mode OK."
+                   : "Remote mode refused (0x\(hex16(rc))).")
+        case Op.setEventMode:
+            onLog?(rc == okResponse ? "Event mode OK."
+                   : "Event mode refused (0x\(hex16(rc))).")
         case Op.remoteRelease:
             if rc == okResponse {
                 onLog?("Shutter released.")
             } else {
-                onLog?(String(format: "Shutter response 0x%04X.", rc))
+                onLog?("Shutter response 0x\(hex16(rc)).")
                 if !usedReleaseFallback {
                     usedReleaseFallback = true
                     onLog?("Trying press/release sequence…")
@@ -191,23 +217,43 @@ final class EOSPTPRemote: NSObject {
             }
         case Op.remoteReleaseOn, Op.remoteReleaseOff:
             if rc != okResponse {
-                onLog?(String(format: "Press/release response 0x%04X — lens may be "
-                              + "hunting for focus (try manual focus).", rc))
+                onLog?("Press/release response 0x\(hex16(rc)) — lens may be "
+                       + "hunting for focus (try manual focus).")
             }
         case Op.setPropValue:
-            if rc != okResponse {
-                onLog?(String(format: "Setting refused (0x%04X) — check the mode dial "
-                              + "(e.g. ISO needs P/Tv/Av/M, aperture needs Av/M).", rc))
-            }
+            onLog?(rc == okResponse ? "Setting applied."
+                   : "Setting refused (0x\(hex16(rc))) — check the mode dial "
+                     + "(ISO needs P/Tv/Av/M; aperture needs Av/M; shutter needs Tv/M).")
         case Op.getEvent:
             eventInFlight = false
-            if rc == okResponse, let data { parseEvents(data) }
+            if rc == okResponse {
+                let bytes = data ?? Data()
+                if bytes.count > 8 {
+                    parseEvents(bytes)
+                } else if emptyPollsLogged < 2 {
+                    emptyPollsLogged += 1
+                    onLog?("Event poll: empty (\(bytes.count) bytes).")
+                }
+            } else {
+                logOnce("GetEvent response 0x\(hex16(rc)).")
+            }
         case Op.getViewFinderData:
             lvInFlight = false
-            if rc == okResponse, let data, let image = extractLiveViewJPEG(data) {
-                onLiveViewFrame?(image)
+            if rc == okResponse, let data {
+                if let image = extractLiveViewJPEG(data) {
+                    onLiveViewFrame?(image)
+                } else {
+                    logOnce("Live view data \(data.count) bytes but no JPEG block.")
+                }
+            } else if rc == 0xA102 {
+                logOnce("Live view warming up (0xA102)…")
+            } else {
+                logOnce("Live view response 0x\(hex16(rc)).")
             }
-            // 0xA102 = not ready yet (EVF still warming up) — just poll again.
+        case Op.getPartialObject:
+            handleChunk(rc: rc, data: data)
+        case Op.transferComplete:
+            if rc != okResponse { logOnce("TransferComplete response 0x\(hex16(rc)).") }
         default:
             break
         }
@@ -216,10 +262,11 @@ final class EOSPTPRemote: NSObject {
     // MARK: - EOS event stream
 
     /// The event payload is a sequence of records: u32 length, u32 type,
-    /// then type-specific fields. We care about current-value changes and
-    /// allowed-value lists for the exposure props.
+    /// then type-specific fields (layouts per gphoto2's ptp-pack).
     private func parseEvents(_ data: Data) {
         var off = 0
+        var props = 0, lists = 0, objects = 0
+        var unknown = Set<UInt32>()
         var changed = false
         while off + 8 <= data.count {
             guard let lenRaw = data.u32(at: off), let type = data.u32(at: off + 4),
@@ -228,9 +275,9 @@ final class EOSPTPRemote: NSObject {
             switch type {
             case PTPEvent.propValueChanged where len >= 16:
                 if let prop = data.u32(at: off + 8), let value = data.u32(at: off + 12),
-                   isExposureProp(prop), current[prop] != value {
-                    current[prop] = value
-                    changed = true
+                   isExposureProp(prop) {
+                    props += 1
+                    if current[prop] != value { current[prop] = value; changed = true }
                 }
             case PTPEvent.availListChanged where len >= 20:
                 if let prop = data.u32(at: off + 8), let countRaw = data.u32(at: off + 16),
@@ -242,21 +289,113 @@ final class EOSPTPRemote: NSObject {
                         for i in 0..<count {
                             if let v = data.u32(at: off + 20 + 4 * i) { list.append(v) }
                         }
+                        lists += 1
                         if choices[prop] != list { choices[prop] = list; changed = true }
                     }
                 }
+            case PTPEvent.objectAddedEx where len >= 0x21:
+                objects += 1
+                let oid = data.u32(at: off + 8) ?? 0
+                let format = data.u16(at: off + 0x10) ?? 0
+                let size = UInt64(data.u32(at: off + 0x1C) ?? 0)
+                let name = data.cString(at: off + 0x20, limit: len - 0x20) ?? "IMG_\(oid)"
+                if format != 0x3001 {   // skip folders
+                    queueDownload(oid: oid, size: size, name: name)
+                }
+            case PTPEvent.objectAddedEx64 where len >= 0x25:
+                objects += 1
+                let oid = data.u32(at: off + 8) ?? 0
+                let format = data.u16(at: off + 0x10) ?? 0
+                let size = data.u64(at: off + 0x1C) ?? 0
+                let name = data.cString(at: off + 0x24, limit: len - 0x24) ?? "IMG_\(oid)"
+                if format != 0x3001 {
+                    queueDownload(oid: oid, size: size, name: name)
+                }
+            case 0: // terminator
+                off = data.count
+                continue
             default:
-                break
+                if type > 0xC000 { unknown.insert(type) }
             }
             off += len
         }
         if changed { onPropsChanged?() }
+        if parsesLogged < 6 || objects > 0 {
+            parsesLogged += 1
+            let extra = unknown.isEmpty ? ""
+                : " other:[\(unknown.prefix(5).map { "0x" + String($0, radix: 16) }.joined(separator: " "))]"
+            onLog?("EOS events \(data.count)B — props:\(props) lists:\(lists) "
+                   + "newObjects:\(objects)\(extra)")
+        }
     }
 
     private func isExposureProp(_ prop: UInt32) -> Bool {
         prop == Prop.aperture.rawValue || prop == Prop.shutter.rawValue
             || prop == Prop.iso.rawValue
     }
+
+    // MARK: - Object download (remote-mode shots never reach ICC)
+
+    private func queueDownload(oid: UInt32, size: UInt64, name: String) {
+        guard size > 0, size < 500_000_000 else {
+            onLog?("New object \(name) has size \(size) — skipped.")
+            return
+        }
+        onLog?("New shot \(name) (\(size / 1024) KB) — downloading…")
+        downloadQueue.append(Download(oid: oid, size: size, name: name, bytes: Data()))
+        startNextDownloadIfIdle()
+    }
+
+    private func startNextDownloadIfIdle() {
+        guard activeDownload == nil, let next = downloadQueue.first else { return }
+        downloadQueue.removeFirst()
+        activeDownload = next
+        requestNextChunk()
+    }
+
+    private func requestNextChunk() {
+        guard let dl = activeDownload else { return }
+        let remaining = dl.size - UInt64(dl.bytes.count)
+        let chunk = UInt32(min(UInt64(chunkSize), remaining))
+        send(Op.getPartialObject, params: [dl.oid, UInt32(truncatingIfNeeded: dl.bytes.count), chunk])
+    }
+
+    private func handleChunk(rc: UInt16, data: Data?) {
+        guard var dl = activeDownload else { return }
+        guard rc == okResponse else {
+            failActiveDownload("response 0x\(hex16(rc))")
+            return
+        }
+        let chunk = data ?? Data()
+        dl.bytes.append(chunk)
+        if UInt64(dl.bytes.count) >= dl.size || chunk.isEmpty {
+            send(Op.transferComplete, params: [dl.oid])
+            let url = downloadDir.appendingPathComponent(dl.name)
+            do {
+                try dl.bytes.write(to: url)
+                onLog?("Downloaded \(dl.name) (\(dl.bytes.count / 1024) KB).")
+                onFileDownloaded?(url)
+            } catch {
+                onLog?("Couldn't save \(dl.name): \(error.localizedDescription)")
+            }
+            activeDownload = nil
+            startNextDownloadIfIdle()
+        } else {
+            activeDownload = dl
+            requestNextChunk()
+        }
+    }
+
+    private func failActiveDownload(_ reason: String) {
+        if let dl = activeDownload {
+            onLog?("Download of \(dl.name) failed (\(reason)).")
+            send(Op.transferComplete, params: [dl.oid])
+        }
+        activeDownload = nil
+        startNextDownloadIfIdle()
+    }
+
+    // MARK: - Live view frames
 
     /// Live view data is also block-framed: u32 length, u32 type; type 1
     /// carries a complete JPEG frame.
@@ -274,6 +413,18 @@ final class EOSPTPRemote: NSObject {
             off += len
         }
         return nil
+    }
+
+    // MARK: - Log helpers
+
+    private func logOnce(_ line: String) {
+        guard !loggedRCs.contains(line) else { return }
+        loggedRCs.insert(line)
+        onLog?(line)
+    }
+
+    private func hex16(_ v: UInt16) -> String {
+        String(format: "%04X", v)
     }
 }
 
@@ -362,5 +513,21 @@ private extension Data {
         let i = startIndex + offset
         return UInt32(self[i]) | (UInt32(self[i + 1]) << 8)
             | (UInt32(self[i + 2]) << 16) | (UInt32(self[i + 3]) << 24)
+    }
+
+    func u64(at offset: Int) -> UInt64? {
+        guard let lo = u32(at: offset), let hi = u32(at: offset + 4) else { return nil }
+        return UInt64(lo) | (UInt64(hi) << 32)
+    }
+
+    /// NUL-terminated ASCII/UTF-8 string at offset, at most `limit` bytes.
+    func cString(at offset: Int, limit: Int) -> String? {
+        guard limit > 0, count >= offset + 1 else { return nil }
+        let start = startIndex + offset
+        let end = Swift.min(start + limit, endIndex)
+        let slice = self[start..<end]
+        let terminated = slice.prefix(while: { $0 != 0 })
+        guard !terminated.isEmpty else { return nil }
+        return String(data: Data(terminated), encoding: .utf8)
     }
 }
