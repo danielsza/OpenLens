@@ -101,8 +101,8 @@ final class CameraTetherController: NSObject, ObservableObject,
         guard let cam = openCamera else { return }
         cam.requestDownloadFile(
             file,
-            options: [ICDownloadsDirectoryURL: downloadDir as NSURL,
-                      ICOverwrite: true],
+            options: [ICDownloadOption.downloadsDirectoryURL: downloadDir as NSURL,
+                      ICDownloadOption.overwrite: true],
             downloadDelegate: self,
             didDownloadSelector: #selector(didDownloadFile(_:error:options:contextInfo:)),
             contextInfo: nil)
@@ -223,7 +223,8 @@ final class CameraTetherController: NSObject, ObservableObject,
             return
         }
         // The actual on-disk name is echoed back (may differ on collision).
-        let savedName = (options[ICSavedFilename.rawValue] as? String) ?? file.name ?? "shot"
+        let savedName = (options[ICDownloadOption.savedFilename.rawValue] as? String)
+            ?? file.name ?? "shot"
         let url = downloadDir.appendingPathComponent(savedName)
         log("Downloaded \(savedName).")
         onMain {
