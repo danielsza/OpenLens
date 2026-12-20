@@ -151,7 +151,7 @@ final class EOSPTPRemote: NSObject {
         for p in params { cmd.appendU32(p) }
         camera.requestSendPTPCommand(
             cmd, outData: data, sendCommandDelegate: self,
-            didSendCommandSelector: #selector(cameraDevice(_:didSendPTPCommand:inData:response:error:contextInfo:)),
+            didSendCommand: #selector(cameraDevice(_:didSendPTPCommand:inData:response:error:contextInfo:)),
             contextInfo: nil)
     }
 
