@@ -53,6 +53,10 @@ struct OpenLensApp: App {
                 Button("Import Folder as Projects…") {
                     NotificationCenter.default.post(name: .importFolderRequested, object: nil)
                 }
+                Button("Tethered Shooting…") {
+                    NotificationCenter.default.post(name: .tetherRequested, object: nil)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
                 Divider()
                 Button("Export…") {
                     NotificationCenter.default.post(name: .exportRequested, object: nil)
@@ -258,4 +262,5 @@ extension Notification.Name {
     static let importReferencedRequested = Notification.Name("importReferencedRequested")
     static let importFolderRequested = Notification.Name("importFolderRequested")
     static let closeLibraryRequested = Notification.Name("closeLibraryRequested")
+    static let tetherRequested = Notification.Name("tetherRequested")
 }

@@ -325,6 +325,25 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Imports one tethered shot (temp download) into the current project,
+    /// removing the temp copy once it's in the library's Masters.
+    func importTetheredFile(_ url: URL) {
+        guard let lib = library else { return }
+        guard let projectUuid = selectedProjectID ?? projects.first?.id else {
+            errorMessage = "Create or select a project first."
+            return
+        }
+        let writer = ApertureLibraryWriter(libraryURL: lib.url, allowWrites: true)
+        do {
+            _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: false)
+            try? FileManager.default.removeItem(at: url)
+            reload()
+            selectProject(projectUuid)
+        } catch {
+            errorMessage = "Tethered import failed: \(error)"
+        }
+    }
+
     /// Quietly upgrades stale groupings when the People view opens.
     func reclusterPeopleIfNeeded() {
         guard progressTask == nil,

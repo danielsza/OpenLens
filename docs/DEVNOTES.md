@@ -216,6 +216,25 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-20** **Tethered shooting v1** (File ▸ Tethered Shooting…, ⌥⌘T;
+  Daniel has a Canon DSLR to test): `CameraTetherController` (App target,
+  NSObject, NOT @MainActor — ImageCaptureCore calls delegates on its own
+  queue, so every @Published mutation hops through onMain). ICDeviceBrowser
+  mask = camera|local (NB: ICDeviceTypeMask imports as an ENUM with failable
+  init — combine rawValues, the `?? .camera` fallback never fires). Flow:
+  open(camera) → requestOpenSession →
+  deviceDidBecomeReady(withCompleteContentCatalog:) sets catalogReady — items
+  added BEFORE that are the card's existing contents, items in
+  cameraDevice(_:didAdd:) AFTER it are new shots → requestDownloadFile into a
+  per-PID temp dir (ICDownloadsDirectoryURL/ICOverwrite are GLOBAL constants,
+  not members; saved name read from options[ICSavedFilename.rawValue]) →
+  @objc didDownloadFile → onDownloadedFile → store.importTetheredFile
+  (importImage into selected project, delete temp, reload). Remote shutter =
+  requestTakePicture() — works on most Canon/Nikon over PTP; errors just log.
+  Capture button ⌘T in the sheet; Download All = plain card import (no picking
+  UI yet). TetherView warns: quit Photos/Image Capture/EOS Utility (single
+  PTP claimant), AF hunt can swallow the shutter (use MF). Untested on real
+  hardware until Daniel plugs in the Canon — CI only proves it compiles.
 - **2026-12-07** Arrow-key navigation (Daniel: strip viewer had none — there
   was NO arrow handling anywhere): ←/→ previous/next in all layouts, ↑/↓ too
   in split/viewer (grid keeps them for scrolling), ⇧+arrow extends the range.

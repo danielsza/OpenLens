@@ -13,6 +13,8 @@ struct ContentView: View {
     @State private var showDuplicates = false
     @State private var showCompare = false
     @State private var showPeople = false
+    @State private var showTether = false
+    @StateObject private var tether = CameraTetherController()
 
     var body: some View {
         mainView
@@ -139,6 +141,9 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .compareRequested)) { _ in
                 if store.library != nil { showCompare = true }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .tetherRequested)) { _ in
+                if store.library != nil { showTether = true }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .printRequested)) { _ in
                 printSelected()
             }
@@ -171,6 +176,7 @@ struct ContentView: View {
             .sheet(isPresented: $showLightTable) { LightTableView(store: store, isPresented: $showLightTable) }
             .sheet(isPresented: $showPlaces) { PlacesMapView(store: store, isPresented: $showPlaces) }
             .sheet(isPresented: $showDuplicates) { DuplicatesView(store: store, isPresented: $showDuplicates) }
+            .sheet(isPresented: $showTether) { TetherView(store: store, tether: tether, isPresented: $showTether) }
             .sheet(isPresented: $showCompare) { CompareView(store: store, isPresented: $showCompare) }
             .sheet(isPresented: $store.showLibraryChooser) {
                 LibraryChooserView(store: store, embedded: false)
