@@ -24,6 +24,14 @@ final class CameraTetherController: NSObject, ObservableObject,
     @Published var downloadsPending = 0
     @Published var shotsImported = 0
 
+    // Canon EOS remote (PTP pass-through) state, mirrored for SwiftUI.
+    @Published var eosActive = false
+    @Published var liveViewOn = false
+    @Published var liveViewImage: NSImage?
+    @Published var eosCurrent: [UInt32: UInt32] = [:]
+    @Published var eosChoices: [UInt32: [UInt32]] = [:]
+    private var eos: EOSPTPRemote?
+
     /// Owner imports the downloaded file into the library (and may delete it).
     var onDownloadedFile: ((URL) -> Void)?
 
@@ -53,6 +61,7 @@ final class CameraTetherController: NSObject, ObservableObject,
 
     /// Ends the session and discovery (sheet closed).
     func stopAll() {
+        teardownEOS()
         if let cam = openCamera {
             cam.requestCloseSession()
         }
@@ -62,6 +71,56 @@ final class CameraTetherController: NSObject, ObservableObject,
         sessionReady = false
         catalogReady = false
         cameras = []
+    }
+
+    // MARK: - Canon EOS remote
+
+    /// Canon DSLRs ignore standard PTP capture, so once the session is ready
+    /// we drive Canon's own protocol through ICC's PTP pass-through.
+    private func setupEOSIfCanon(_ camera: ICCameraDevice) {
+        let name = (camera.name ?? "").lowercased()
+        guard name.contains("canon") || name.contains("eos") else { return }
+        let remote = EOSPTPRemote(camera: camera)
+        remote.onLog = { [weak self] line in self?.log(line) }
+        remote.onPropsChanged = { [weak self] in
+            guard let self, let eos = self.eos else { return }
+            self.eosCurrent = eos.current
+            self.eosChoices = eos.choices
+        }
+        remote.onLiveViewFrame = { [weak self] image in
+            self?.liveViewImage = image
+        }
+        eos = remote
+        eosActive = true
+        remote.begin()
+    }
+
+    private func teardownEOS() {
+        eos?.end()
+        eos = nil
+        eosActive = false
+        liveViewOn = false
+        liveViewImage = nil
+        eosCurrent = [:]
+        eosChoices = [:]
+    }
+
+    func toggleLiveView() {
+        guard let eos else { return }
+        if eos.liveViewOn {
+            eos.stopLiveView()
+            liveViewOn = false
+            liveViewImage = nil
+        } else {
+            eos.startLiveView()
+            liveViewOn = true
+        }
+    }
+
+    func setEOSProp(_ prop: EOSPTPRemote.Prop, to code: UInt32) {
+        eos?.set(prop, to: code)
+        // Optimistic: the event stream confirms (or corrects) shortly.
+        eosCurrent[prop.rawValue] = code
     }
 
     func open(_ camera: ICCameraDevice) {
@@ -77,6 +136,10 @@ final class CameraTetherController: NSObject, ObservableObject,
     // MARK: - Actions
 
     func takePicture() {
+        if let eos, eos.active {
+            eos.capture()
+            return
+        }
         guard let cam = openCamera else { return }
         cam.requestTakePicture()
         log("Shutter requested…")
@@ -133,6 +196,7 @@ final class CameraTetherController: NSObject, ObservableObject,
         onMain {
             self.cameras.removeAll { $0 === device }
             if self.openCamera === device {
+                self.teardownEOS()
                 self.openCamera = nil
                 self.sessionReady = false
                 self.catalogReady = false
@@ -155,6 +219,7 @@ final class CameraTetherController: NSObject, ObservableObject,
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
         onMain {
             if self.openCamera === device {
+                self.teardownEOS()
                 self.openCamera = nil
                 self.sessionReady = false
                 self.catalogReady = false
@@ -166,6 +231,7 @@ final class CameraTetherController: NSObject, ObservableObject,
         onMain {
             self.cameras.removeAll { $0 === device }
             if self.openCamera === device {
+                self.teardownEOS()
                 self.openCamera = nil
                 self.sessionReady = false
             }
@@ -176,10 +242,13 @@ final class CameraTetherController: NSObject, ObservableObject,
 
     func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
         catalogReady = true
-        onMain { self.sessionReady = true }
-        let n = ((device.mediaFiles ?? []) as [ICCameraItem]).count
+        let n = (device.mediaFiles ?? []).count
         log("Ready. \(n) file(s) on the camera. New shots will "
             + (autoImport ? "import automatically." : "be listed here."))
+        onMain {
+            self.sessionReady = true
+            self.setupEOSIfCanon(device)
+        }
     }
 
     func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {

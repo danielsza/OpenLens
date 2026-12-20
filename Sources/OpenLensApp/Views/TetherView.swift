@@ -31,7 +31,7 @@ struct TetherView: View {
             Divider()
             statusLog
         }
-        .frame(minWidth: 560, minHeight: 380)
+        .frame(minWidth: 620, minHeight: 420)
         .onAppear {
             let store = self.store
             // The controller always invokes this on the main queue.
@@ -87,6 +87,10 @@ struct TetherView: View {
                 ProgressView().controlSize(.small)
                 Text("Opening session…").font(.caption).foregroundStyle(.secondary)
             } else {
+                if tether.liveViewOn {
+                    liveViewPanel
+                }
+
                 Button {
                     tether.takePicture()
                 } label: {
@@ -98,6 +102,10 @@ struct TetherView: View {
                 .buttonStyle(.borderedProminent)
                 .help("Fire the shutter (⌘T). If nothing happens, the lens may be "
                       + "hunting for focus — switch to manual focus.")
+
+                if tether.eosActive {
+                    eosControls
+                }
 
                 Toggle("Import new shots automatically", isOn: $tether.autoImport)
                     .toggleStyle(.checkbox)
@@ -119,6 +127,67 @@ struct TetherView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(20)
+    }
+
+    private var liveViewPanel: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85))
+            if let frame = tether.liveViewImage {
+                Image(nsImage: frame)
+                    .resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(maxWidth: 560)
+        .frame(height: 320)
+    }
+
+    /// ISO / aperture / shutter pickers + Live View — Canon remote only.
+    private var eosControls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                eosPicker("ISO", prop: .iso, label: EOSLabel.iso)
+                eosPicker("Aperture", prop: .aperture, label: EOSLabel.aperture)
+                eosPicker("Shutter", prop: .shutter, label: EOSLabel.shutter)
+            }
+            Toggle("Live View", isOn: Binding(
+                get: { tether.liveViewOn },
+                set: { _ in tether.toggleLiveView() }
+            ))
+            .toggleStyle(.switch)
+            .help("Streams the camera's EVF to this panel (DSLR mirror flips up). "
+                  + "Not available on bodies without live view.")
+        }
+        .padding(.top, 2)
+    }
+
+    private func eosPicker(_ title: String, prop: EOSPTPRemote.Prop,
+                           label: @escaping (UInt32) -> String) -> some View {
+        let codes = tether.eosChoices[prop.rawValue] ?? []
+        let cur = tether.eosCurrent[prop.rawValue]
+        var items = codes
+        if let cur, !items.contains(cur) { items.insert(cur, at: 0) }
+        return HStack(spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Picker("", selection: Binding(
+                get: { cur ?? items.first ?? 0 },
+                set: { tether.setEOSProp(prop, to: $0) }
+            )) {
+                ForEach(items, id: \.self) { code in
+                    Text(label(code)).tag(code)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 96)
+            .disabled(items.isEmpty)
+            .help(items.isEmpty
+                  ? "Waiting for the camera to report its values — if this stays empty, "
+                    + "the mode dial may not allow changing it (e.g. full Auto)."
+                  : "Values come from the camera itself.")
+        }
     }
 
     private var statusLog: some View {

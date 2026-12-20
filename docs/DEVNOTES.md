@@ -216,6 +216,28 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-20** **Canon EOS remote (tether v2)** — Daniel's v1 test: import
+  worked, but no remote shutter/live view/settings. Root cause: Canon DSLRs
+  don't implement STANDARD PTP InitiateCapture (ICC requestTakePicture is a
+  no-op); all remote control is Canon vendor PTP (what gphoto2/EDSDK speak).
+  `EOSPTPRemote` drives it through ICC's requestSendPTPCommand pass-through
+  (12-byte LE command container, type=1, transaction id 0 — ICC owns transport
+  and tx ids; response code at offset 6 of the response container; 0x2001=OK):
+  SetRemoteMode 0x9114(1) + SetEventMode 0x9115(1) on ready; shutter =
+  RemoteRelease 0x910F (fallback once: 0x9128/0x9129 press+release [2,0]);
+  props via SetDevicePropValueEx 0x9110 w/ data {u32 12, prop, value} — ISO
+  0xD103, Aperture 0xD101, Shutter 0xD102; GetEvent 0x9116 polled 0.7s, parses
+  records {u32 len, u32 type}: 0xC189 PropValueChanged (prop@8, val@12),
+  0xC18A AvailListChanged (prop@8, count@16, u32s@20) → pickers list EXACTLY
+  what the body/lens allows; live view = EVF mode 0xD1B3=1 + output 0xD1B0=2
+  (0=off), GetViewFinderData 0x9153 param 0x00100000 polled 120ms, frames
+  block-framed {len,type}, type 1 = JPEG. Value→label tables from gphoto2
+  (unknown codes show hex). Detection: device name contains canon/eos.
+  Threading: all EOSPTPRemote entry points main-thread; ICC callback hops to
+  main; timers created/invalidated on main. UNTESTED on hardware yet —
+  expected gotchas: settings refused in full-Auto mode dial, LV absent on
+  pre-2008 bodies, AF hunt swallows release (use MF). File download still
+  rides ICC's own didAdd (confirmed working by Daniel).
 - **2026-12-20** **Tethered shooting v1** (File ▸ Tethered Shooting…, ⌥⌘T;
   Daniel has a Canon DSLR to test): `CameraTetherController` (App target,
   NSObject, NOT @MainActor — ImageCaptureCore calls delegates on its own
