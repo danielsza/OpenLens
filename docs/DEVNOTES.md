@@ -216,6 +216,31 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-20** **Tether v4 — libgphoto2 backend** (Daniel pointed at
+  github.com/robert-schmidt/open-photo-booth, MIT): their architecture adopted
+  wholesale instead of iterating blind EOS PTP. (1) `scripts/build_gphoto.sh`
+  (ported from their build-gphoto.mjs): libtool 2.6.2 + libusb 1.0.30 +
+  libgphoto2 2.5.34, sha256-pinned, built arm64+x86_64 and lipo'd, ONLY the
+  ptp2 camlib + usb1 iolib, install-to-DESTDIR so no machine paths leak,
+  dylib ids/refs rewritten to @rpath + ad-hoc codesign (arm64 loads nothing
+  unsigned); vusb kept in test-iolibs, NEVER shipped. All LGPL → separate
+  dylibs + LICENSES/ ship in the bundle. (2) `camera-helper/main.cpp` (ours,
+  gphoto-only): stdin "<id> op arg", stdout framed 4B-BE-len + kind (0 JSON,
+  1 LV JPEG); ops list/open/close/live/focus/props/set/shoot; capturetarget→
+  RAM when offered; gp_camera_capture + wait_for_event collects RAW+JPEG,
+  fetches EVERY file (OpenLens wants the RAW, unlike a booth); killall
+  ptpcamerad retry on GP_ERROR_IO_USB_CLAIM (macOS's camera daemon holds every
+  camera — gphoto-documented approach); `camera-helper probe` = plain-text
+  self-test Daniel can run in Terminal. (3) `GPhotoBackend.swift`: Process +
+  pipes client, framing parser, id-routed replies, @Published cameras/props/
+  liveViewImage; helper at Contents/Helpers/camera-helper (GPhotoTetherView
+  used when present; dev builds without it fall back to the ICC panel).
+  Props are generic key/options/value/writable — pickers show EXACTLY what
+  the body offers (mode/iso/shutter/aperture/ev/wb). (4) CI+release build the
+  helper with actions/cache keyed on build_gphoto.sh hash (~6 min cold, sec
+  warm); release copies camera-helper/build/out → Contents/Helpers before the
+  deep ad-hoc codesign. Helper-in-own-process also ends the camera-hang-
+  freezes-app class of bugs. EOSPTPRemote kept as fallback only.
 - **2026-12-20** **Tether v3** (Daniel on v2: shutter WORKS; props/LV dead;
   remote capture didn't import; Download All dead; beachball "after trying the
   import"): (1) remote-mode captures are announced ONLY on the EOS event

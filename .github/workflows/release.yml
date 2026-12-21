@@ -12,6 +12,16 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Cache libgphoto2
+        uses: actions/cache@v4
+        with:
+          path: camera-helper/build/gphoto
+          key: gphoto-${{ runner.os }}-${{ hashFiles('scripts/build_gphoto.sh') }}
+      - name: Build libgphoto2 (cache miss only)
+        run: |
+          [ -d camera-helper/build/gphoto/lib ] || bash scripts/build_gphoto.sh
+      - name: Build camera-helper
+        run: bash scripts/build_camera_helper.sh
       - name: Test
         env:
           OPENLENS_TEST_LIBRARY: ${{ github.workspace }}/Tests/Fixtures/Mini.aplibrary
@@ -50,6 +60,13 @@ jobs:
           if [ -n "$SPARKLE_FW" ]; then
             cp -R "$SPARKLE_FW" "$APP/Contents/Frameworks/"
             install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/OpenLens" || true
+          fi
+          # Tethering helper (libgphoto2): GPhotoBackend looks for it at
+          # Contents/Helpers/camera-helper.
+          if [ -x camera-helper/build/out/camera-helper ]; then
+            mkdir -p "$APP/Contents/Helpers"
+            cp -R camera-helper/build/out/. "$APP/Contents/Helpers/"
+            lipo -info "$APP/Contents/Helpers/camera-helper"
           fi
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
