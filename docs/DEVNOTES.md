@@ -216,6 +216,19 @@ Remote access: `ssh -i ~/.ssh/openlens_key macserver@192.168.0.129`, library at
   ImageCache.urlCache (cleared in removeAll). Grid/viewer still read
   Aperture's EXISTING thumbs/previews — never regenerated for display.
 
+- **2026-12-20** **Import beachball — SPINDUMP-CONFIRMED** (Daniel's crash.rtf,
+  a 122s hang report on v0.2.30): main thread stuck 12/12 samples in
+  ContentView.importPhotos → ApertureLibraryWriter.importImage → copyfile
+  write — with smbfs_vnop_lookup in-frame: HIS LIBRARY SITS ON AN SMB SHARE,
+  so every copy, mkdir, lstat and EXIF read (writeImportDerivatives →
+  CGImageSourceCreateWithURL) crosses the network, and importPhotos (unlike
+  importFolderTree) still ran on MAIN. Fixes: importPhotos → Task.detached
+  with determinate progress HUD + Stop (per-file Task.isCancelled);
+  importTetheredFile → detached AND CHAINED on tetherImportChain (shots land
+  in order; no two writers interleaving on the DB). RULE: ApertureLibraryWriter
+  work is network-priced — NEVER on the main thread. Other writer paths
+  (duplicate, rotate, plist edits) are small writes but same risk on SMB —
+  candidates for the same treatment if reported.
 - **2026-12-20** **Tether v4 — libgphoto2 backend** (Daniel pointed at
   github.com/robert-schmidt/open-photo-booth, MIT): their architecture adopted
   wholesale instead of iterating blind EOS PTP. (1) `scripts/build_gphoto.sh`

@@ -335,16 +335,24 @@ final class LibraryStore: ObservableObject {
             errorMessage = "Create or select a project first."
             return
         }
-        let writer = ApertureLibraryWriter(libraryURL: lib.url, allowWrites: true)
-        do {
-            _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: false)
-            try? FileManager.default.removeItem(at: url)
-            scheduleTetherReload(projectUuid)
-        } catch {
-            errorMessage = "Tethered import failed: \(error)"
+        // Off main (SMB libraries hang otherwise) and CHAINED so files land in
+        // shooting order without two writers interleaving on the database.
+        let libURL = lib.url
+        let previous = tetherImportChain
+        tetherImportChain = Task.detached(priority: .userInitiated) {
+            await previous?.value
+            let writer = ApertureLibraryWriter(libraryURL: libURL, allowWrites: true)
+            do {
+                _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: false)
+                try? FileManager.default.removeItem(at: url)
+                await MainActor.run { self.scheduleTetherReload(projectUuid) }
+            } catch {
+                await MainActor.run { self.errorMessage = "Tethered import failed: \(error)" }
+            }
         }
     }
 
+    private var tetherImportChain: Task<Void, Never>?
     private var tetherReloadWork: DispatchWorkItem?
 
     private func scheduleTetherReload(_ projectUuid: String) {

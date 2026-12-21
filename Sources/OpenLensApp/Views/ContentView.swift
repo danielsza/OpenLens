@@ -528,15 +528,40 @@ struct ContentView: View {
             ? "Choose photos to import — files stay in their current location"
             : "Choose photos to import into the project"
         guard panel.runModal() == .OK else { return }
-        let writer = ApertureLibraryWriter(libraryURL: lib.url, allowWrites: true)
-        var failed = 0
-        for url in panel.urls {
-            do { _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: referenced) }
-            catch { failed += 1 }
+        // Off the main thread: on a library that lives on an SMB share every
+        // copy/mkdir/EXIF read crosses the network — a few photos hung the UI
+        // for two minutes (Daniel's spindump: copyfile→smbfs on main).
+        let urls = panel.urls
+        let libURL = lib.url
+        store.importProgress = "Importing 1 of \(urls.count)…"
+        store.progressFraction = 0
+        store.progressTask = Task.detached(priority: .userInitiated) {
+            let writer = ApertureLibraryWriter(libraryURL: libURL, allowWrites: true)
+            var failed = 0
+            var done = 0
+            for url in urls {
+                if Task.isCancelled { break }
+                do { _ = try writer.importImage(at: url, intoProject: projectUuid, referenced: referenced) }
+                catch { failed += 1 }
+                done += 1
+                let d = done
+                await MainActor.run {
+                    store.progressFraction = Double(d) / Double(urls.count)
+                    if d < urls.count {
+                        store.importProgress = "Importing \(d + 1) of \(urls.count)…"
+                    }
+                }
+            }
+            let f = failed
+            await MainActor.run {
+                store.importProgress = nil
+                store.progressFraction = nil
+                store.progressTask = nil
+                store.reload()
+                store.selectProject(projectUuid)
+                if f > 0 { store.errorMessage = "\(f) file(s) couldn't be imported." }
+            }
         }
-        store.reload()
-        store.selectProject(projectUuid)
-        if failed > 0 { store.errorMessage = "\(failed) file(s) couldn't be imported." }
     }
 
     private func backupLibrary() {
